@@ -1,0 +1,63 @@
+# DarkMode for mpv
+
+Turns white slides and whiteboards dark while a video plays. White becomes
+near-black and black text becomes light. Coloured text, buttons, code windows,
+drawings and the presenter's video keep their own colours.
+
+Press **D** (Shift+d) to toggle it. It is off when mpv starts.
+
+## Install
+
+```sh
+ln -s "$PWD" ~/.config/mpv/scripts/DarkMode
+```
+
+Run this inside this folder, then restart mpv. To try it without installing:
+
+```sh
+mpv --script=/path/to/DarkMode video.mkv
+```
+
+It needs mpv with `vo=gpu` (the default) or `vo=gpu-next`.
+
+## Options
+
+Create `~/.config/mpv/script-opts/darkmode.conf`. These are the defaults:
+
+```ini
+key=D
+enabled=no
+# What white turns into: 0 is pure black.
+background=0.09
+# What black text turns into: 1 is pure white.
+text=0.90
+```
+
+You can also bind the toggle in `input.conf`:
+
+```
+Ctrl+d script-binding DarkMode/toggle
+```
+
+## How it works
+
+`main.lua` builds a GPU shader from `shaders/darkmode.glsl`, saves it in mpv's
+cache folder and switches it on and off. For every frame the shader:
+
+1. Finds the page: bright, neutral areas, plus thin ink lying on them.
+2. Leaves everything thick alone: webcam, photos, code windows, buttons.
+3. On the page, works out how much ink covers each pixel and puts the same ink
+   on a dark page. Smooth text edges stay smooth.
+
+It runs at the video's own resolution, before scaling. Frames with no white
+page are passed through unchanged.
+
+## Limits
+
+- A webcam picture with a large, very bright white area, such as an
+  overexposed wall, can be mistaken for a page.
+- White areas fully enclosed in a drawing may stay white.
+- At 360p, very bold titles can show rough edges.
+
+- It costs about 8 ms of GPU time per 1080p frame on an integrated Radeon
+  (Barcelo). With 60 fps video that can drop a few extra frames per second.
