@@ -1,5 +1,8 @@
 // Dark mode for slide / whiteboard tutorials.
 //
+// Copyright (C) 2026 Manuj Chandra
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
 // 1. Find "paper": bright, near-neutral pixels.
 // 2. Close the paper mask, so thin ink (text, arrows, outlines) counts as
 //    lying on paper while anything thick (webcam, photo, code window, filled
