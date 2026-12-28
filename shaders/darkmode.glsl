@@ -121,16 +121,20 @@ vec4 hook() {
 //!SAVE DM_CORE
 //!WIDTH DM_SEED.w
 //!HEIGHT DM_SEED.h
-//!COMPONENTS 1
+//!COMPONENTS 2
 //!DESC dark mode: white wider than a pen stroke
 vec4 hook() {
-    float v = DM_SEED_tex(DM_SEED_pos).g;
-    if (v <= 0.0)
+    // r: where flooding may start, g: wide white. Page is always wide; without
+    // this, a letter near the rim of a label would let the flood in.
+    vec2 m = DM_SEED_tex(DM_SEED_pos).rg;
+    if (m.g <= 0.0)
         return vec4(0.0);
+    float scale = min(DM_SEED_size.y / 540.0, 1.0); // strokes shrink with the video
+    float v = m.g;
     for (int y = -1; y <= 1; y++)
         for (int x = -1; x <= 1; x++)
-            v = min(v, DM_SEED_texOff(vec2(x, y)).g);
-    return vec4(v);
+            v = min(v, DM_SEED_texOff(vec2(x, y) * scale).g);
+    return vec4(min(m.r, v), v, 0.0, 1.0);
 }
 
 @FLOOD@
