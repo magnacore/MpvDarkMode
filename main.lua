@@ -108,7 +108,7 @@ vec4 hook() {
 ]]
 
 local function flood_passes()
-    local out, src = {}, "DM_SEED"
+    local out, src = {}, "DM_CORE"
     for second, axis in ipairs({"0, 1", "1, 0"}) do
         for _, stride in ipairs({1, 2, 4, 8, 16}) do
             local dst = "DM_F" .. (#out % 2)
@@ -160,14 +160,19 @@ vec4 hook() {
     vec2 n = DM_BLUR_tex(DM_SEED_pos).rg;
     float hop = n.g * smoothstep(0.3, 0.7, $BLOCKS_tex($BLOCKS_pos).r)
               * smoothstep(0.2, 0.6, $GROWN_tex($GROWN_pos).r);
-    if (hop > 0.0) {
+    // Thin white (lettering) needs clearly white surroundings to be page.
+    float seed = smoothstep(0.42, 0.55, n.r);
+    float sure = smoothstep(0.55, 0.65, n.r);
+    if (hop > 0.0 || seed > sure) {
         float core = 0.0;
         for (int y = -1; y <= 1; y++)
             for (int x = -1; x <= 1; x++)
-                core = max(core, DM_CORE_texOff(vec2(x, y) * 1.5).r);
-        hop *= smoothstep(0.3, 0.6, core);
+                core = max(core, DM_CORE_texOff(vec2(x, y) * 1.5).g);
+        core = smoothstep(0.3, 0.6, core);
+        hop *= core;
+        seed = max(seed * core, sure);
     }
-    float gate = max(smoothstep(0.42, 0.55, n.r), max(DM_FLOOD_tex(DM_FLOOD_pos).r, hop));
+    float gate = max(seed, max(DM_FLOOD_tex(DM_FLOOD_pos).r, hop));
     return vec4(vec2(DM_SEED_tex(DM_SEED_pos).g * gate), gate, 1.0);
 }
 ]]

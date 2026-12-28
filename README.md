@@ -69,7 +69,7 @@ page are passed through unchanged.
 - A webcam picture with a large, very bright white area, such as an
   overexposed wall, can be mistaken for a page.
 - White areas fully enclosed in a drawing may stay white.
-- At 360p, very bold titles can show rough edges.
+- At 360p, bold titles and an occasional word can show rough edges.
 
 - It costs about 8 ms of GPU time per 1080p frame on an integrated Radeon
   (Barcelo). With 60 fps video that can drop a few extra frames per second.
