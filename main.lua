@@ -27,6 +27,7 @@ $BIND//!SAVE $DST
 //!HEIGHT $SRC.h
 //!COMPONENTS $N
 //!DESC dark mode: $OP $STRIDE
+$EDGE
 vec4 hook() {
     float r = floor($RADIUS.0 * $SRC_size.y / $LINES.0 + 0.5);
     float s = clamp(r - $DONE.0, 0.0, $STRIDE.0);
@@ -37,7 +38,7 @@ vec4 hook() {
         for (int x = -1; x <= 1; x++) {
             if (x == 0 && y == 0) continue;
             vec2 o = vec2(x, y) * s;
-            vec2 t = $SRC_tex($SRC_pos + o * $SRC_pt).$CH;
+            vec2 t = $TAP($SRC_pos + o * $SRC_pt).$CH;
 $ROUND            v = $OP(v, t);
         }
 $TAIL    return vec4(v, 0.0, 1.0);
@@ -47,13 +48,31 @@ $TAIL    return vec4(v, 0.0, 1.0);
 -- Second channel: same thing with the corners cut off.
 local ROUND = [[
             if (x * y != 0 && s > 1.0)
-                t.g = $SRC_tex($SRC_pos + floor(o * 0.67 + 0.5) * $SRC_pt).g;
+                t.g = $TAP($SRC_pos + floor(o * 0.67 + 0.5) * $SRC_pt).g;
+]]
+
+-- Shrinking treats what is outside the frame like what is along its edge.
+-- Otherwise a dark margin next to a slide would pass for thin ink.
+local EDGE = [[
+vec4 tap(vec2 p) {
+    vec2 q = clamp(p, 0.5 * $SRC_pt, 1.0 - 0.5 * $SRC_pt);
+    vec2 out_ = step(0.5 * $SRC_pt, abs(p - q));
+    if (out_.x + out_.y == 0.0)
+        return $SRC_tex(p);
+    vec2 along = out_.x > 0.0 ? vec2(0.0, $SRC_pt.y) : vec2($SRC_pt.x, 0.0);
+    float r = $RADIUS.0 * $SRC_size.y / $LINES.0;
+    vec4 v = vec4(0.0);
+    for (int i = -5; i <= 5; i++)
+        v = max(v, $ORIG_tex(q + along * float(i) * r / 5.0));
+    return v;
+}
 ]]
 
 -- Morphology in 3x3-tap passes with growing strides, which add up to `radius`
 -- (in pixels of a `lines` high mask). Yields the passes and the final texture.
+-- `orig` is the mask before growing, if that is not names[1].
 -- `tile` names a coarse map that is 1 where a "min" pass has nothing to do.
-local function morph(names, ops, strides, radius, lines, round, tile, epilogue)
+local function morph(names, ops, strides, radius, lines, round, tile, epilogue, orig)
     local passes, n = {}, 0
     for i, op in ipairs(ops) do
         local done = 0
@@ -69,6 +88,14 @@ local function morph(names, ops, strides, radius, lines, round, tile, epilogue)
                     or tile and tile .. "_tex(" .. "$SRC_pos).r > 0.999"
                     or "max(v.r, v.g) <= 0.0",
             }
+            vars.TAP, vars.EDGE = vars.SRC .. "_tex", ""
+            if op == "min" then
+                vars.TAP, vars.ORIG = "tap", orig or names[1]
+                vars.EDGE = fill(EDGE, vars)
+                if not vars.BIND:find(vars.ORIG .. "\n", 1, true) then
+                    vars.BIND = vars.BIND .. "//!BIND " .. vars.ORIG .. "\n"
+                end
+            end
             vars.EARLY, vars.TAIL = fill(vars.EARLY, vars), fill(vars.TAIL, vars)
             vars.ROUND = round and fill(ROUND, vars) or ""
             passes[#passes + 1] = fill(PASS, vars)
@@ -195,9 +222,11 @@ vec4 hook() {
     vec2 n = DM_BLUR_tex(DM_SEED_pos).rg;
     float hop = n.g * smoothstep(0.3, 0.7, $BLOCKS_tex($BLOCKS_pos).r)
               * smoothstep(0.2, 0.6, $GROWN_tex($GROWN_pos).r);
-    // Thin white (lettering) needs clearly white surroundings to be page.
-    float seed = smoothstep(0.42, 0.55, n.r);
-    float sure = smoothstep(0.55, 0.65, n.r);
+    // Thin white (lettering) needs clearly white surroundings to be page,
+    // and not to be part of a large solid block, such as a picture.
+    float near = smoothstep(0.3, 0.7, $BLOCKS_tex($BLOCKS_pos).r);
+    float seed = near * smoothstep(0.42, 0.55, n.r);
+    float sure = near * smoothstep(0.55, 0.65, n.r);
     if (hop > 0.0 || seed > sure) {
         float core = 0.0;
         for (int y = -1; y <= 1; y++)
@@ -443,12 +472,12 @@ local function generated_passes()
         code = "    v *= DM_BLUR_tex($SRC_pos).b;\n",
     })
     assert(grown == "DM_A")
-    local shrink, mask = morph({"DM_A", "DM_B", "DM_A"}, {"min"}, {1, 3, 4}, 8, 540, true, "DM_TILE")
+    local shrink, mask = morph({"DM_A", "DM_B", "DM_A"}, {"min"}, {1, 3, 4}, 8, 540, true, "DM_TILE", nil, "DM_PAGE")
     assert(mask == "DM_B")
     local close = grow .. "\n" .. TILE .. "\n" .. shrink
     return {
         -- Shadows are page too.
-        FLOOD = flood_passes("DM_CORE", "DM_SEED", "max(m.g, m.b)", "DM_FLOOD", {1, 2, 4, 8, 16}),
+        FLOOD = flood_passes("DM_CORE", "DM_SEED", "max(m.g, m.b)", "DM_FLOOD", {1, 2, 4, 8, 16, 32, 64}),
         BLOCKS = QUARTER .. blocks,
         PAGE = hop_passes(block_tex), CLOSE = close, BOLD = bold_passes(),
     }
