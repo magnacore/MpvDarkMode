@@ -9,10 +9,17 @@ Press **D** (Shift+d) to toggle it. It is off when mpv starts.
 ## Install
 
 ```sh
+git clone https://github.com/magnacore/MpvDarkMode.git ~/.config/mpv/scripts/DarkMode
+```
+
+Then restart mpv. If you already have a copy elsewhere, link it instead by
+running this inside it:
+
+```sh
 ln -s "$PWD" ~/.config/mpv/scripts/DarkMode
 ```
 
-Run this inside this folder, then restart mpv. To try it without installing:
+To try it without installing:
 
 ```sh
 mpv --script=/path/to/DarkMode video.mkv
@@ -61,3 +68,12 @@ page are passed through unchanged.
 
 - It costs about 8 ms of GPU time per 1080p frame on an integrated Radeon
   (Barcelo). With 60 fps video that can drop a few extra frames per second.
+
+## Branches
+
+This repo follows gitflow. `main` holds releases, each with a version tag.
+Work starts from `develop` in a `feature/` branch and merges back there.
+
+## License
+
+GPL version 2 or later, the same as mpv. See [LICENSE](LICENSE).
