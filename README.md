@@ -56,21 +56,24 @@ Ctrl+d script-binding DarkMode/toggle
 `main.lua` builds a GPU shader from `shaders/darkmode.glsl`, saves it in mpv's
 cache folder and switches it on and off. For every frame the shader:
 
-1. Finds the page: bright, neutral areas, plus thin ink lying on them.
-2. Leaves everything thick alone: webcam, photos, code windows, buttons.
-3. On the page, works out how much ink covers each pixel and puts the same ink
+1. Works out the colour of the page, white or cream, from large even areas.
+2. Finds the page: areas of that colour, plus the text and lines on them.
+3. Leaves everything else alone: webcam, photos, code windows, buttons.
+4. On the page, works out how much ink covers each pixel and puts the same ink
    on a dark page. Smooth text edges stay smooth.
 
-It runs at the video's own resolution, before scaling. Frames with no white
+It runs at the video's own resolution, before scaling. Frames with no
 page are passed through unchanged.
 
 ## Limits
 
-- A webcam picture with a large, very bright white area, such as an
-  overexposed wall, can be mistaken for a page.
+- A webcam picture with a large, evenly white area, such as an overexposed
+  wall, can be mistaken for a page.
+- Large black letters that touch something else, such as a text selection or a
+  toolbar, can stay partly black.
+- Shaded grey objects in drawings can come out patchy.
 - White areas fully enclosed in a drawing may stay white.
 - At 360p, bold titles and an occasional word can show rough edges.
-
 - It costs about 8 ms of GPU time per 1080p frame on an integrated Radeon
   (Barcelo). With 60 fps video that can drop a few extra frames per second.
 

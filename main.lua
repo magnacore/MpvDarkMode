@@ -79,51 +79,61 @@ local function morph(names, ops, strides, radius, lines, round, tile, epilogue)
     return table.concat(passes, "\n"), names[2 + (n - 1) % 2]
 end
 
--- Flood fill along columns, then rows: carry "known paper" (r, b) through runs
--- of white (g, a), doubling the distance each pass (Kogge-Stone), up to 62 px.
+-- Flood fill along columns, then rows: carry "known" (r, b) through open runs
+-- (g, a), doubling the distance each pass (Kogge-Stone), up to twice
+-- the last stride.
 local FLOOD = [[
 //!HOOK MAIN
-$BIND//!BIND DM_SEED
+$BIND//!BIND $OVER
 //!SAVE $DST
-//!WIDTH DM_SEED.w
-//!HEIGHT DM_SEED.h
+//!WIDTH $OVER.w
+//!HEIGHT $OVER.h
 //!COMPONENTS 4
 //!DESC dark mode: flood $AXIS $STRIDE
+float open(vec4 m) { return smoothstep(0.5, 0.8, $THROUGH); }
 vec4 hook() {
-    vec2 o = vec2($AXIS) * $STRIDE.0 * DM_SEED_pt;
+    vec2 o = vec2($AXIS) * $STRIDE.0 * $OVER_pt;
     if ($STRIDE == 1) {
-        float w = smoothstep(0.5, 0.8, DM_SEED_tex(DM_SEED_pos).g);
-        float a = smoothstep(0.5, 0.8, DM_SEED_tex(DM_SEED_pos - o).g);
-        float b = smoothstep(0.5, 0.8, DM_SEED_tex(DM_SEED_pos + o).g);
+        float w = open($OVER_tex($OVER_pos));
+        float a = open($OVER_tex($OVER_pos - o));
+        float b = open($OVER_tex($OVER_pos + o));
         vec3 k = vec3($SRC_tex($SRC_pos).r, $SRC_tex($SRC_pos - o).r, $SRC_tex($SRC_pos + o).r);
         if ($SECOND == 1)
             k = max(k, vec3($SRC_tex($SRC_pos).b, $SRC_tex($SRC_pos - o).b, $SRC_tex($SRC_pos + o).b));
         return vec4(max(k.x, w * k.y), w * a, max(k.x, w * k.z), w * b);
     }
     vec4 v = $SRC_tex($SRC_pos);
+    if (max(v.g, v.a) <= 0.0)
+        return v;
     vec2 a = $SRC_tex($SRC_pos - o).rg;
     vec2 b = $SRC_tex($SRC_pos + o).ba;
     return vec4(max(v.r, v.g * a.r), v.g * a.g, max(v.b, v.a * b.r), v.a * b.g);
 }
 ]]
 
-local function flood_passes()
-    local out, src = {}, "DM_CORE"
-    for second, axis in ipairs({"0, 1", "1, 0"}) do
-        for _, stride in ipairs({1, 2, 4, 8, 16}) do
-            local dst = "DM_F" .. (#out % 2)
-            out[#out + 1] = fill(FLOOD, {
-                SRC = src, DST = dst, AXIS = axis, STRIDE = tostring(stride),
-                SECOND = tostring(second - 1),
-                BIND = src == "DM_SEED" and "" or "//!BIND " .. src .. "\n",
-            })
-            src = dst
-        end
+-- start: texture with the known places, over/through: where it can spread.
+local function flood_axis(out, start, over, through, axis, second, strides)
+    local src = start
+    for _, stride in ipairs(strides) do
+        local dst = "DM_F" .. (#out % 2)
+        out[#out + 1] = fill(FLOOD, {
+            SRC = src, DST = dst, AXIS = axis, STRIDE = tostring(stride),
+            SECOND = second and "1" or "0", OVER = over, THROUGH = through,
+            BIND = "//!BIND " .. src .. "\n",
+        })
+        src = dst
     end
+    return src
+end
+
+local function flood_passes(start, over, through, result, strides)
+    local out = {}
+    local src = flood_axis(out, start, over, through, "0, 1", false, strides)
+    src = flood_axis(out, src, over, through, "1, 0", true, strides)
     out[#out + 1] = fill([[
 //!HOOK MAIN
 //!BIND $SRC
-//!SAVE DM_FLOOD
+//!SAVE $RESULT
 //!WIDTH $SRC.w
 //!HEIGHT $SRC.h
 //!COMPONENTS 1
@@ -136,12 +146,37 @@ vec4 hook() {
             v = max(v, $SRC_tex($SRC_pos + vec2(x, y) * $SRC_pt));
     return vec4(max(v.r, v.b));
 }
-]], {SRC = src})
+]], {SRC = src, RESULT = result})
     return table.concat(out, "\n")
 end
 
+-- Same, but only what lies between two known places, one on either side.
+local function gap_passes(start, over, through, result, strides)
+    local out, save = {}, [[
+//!HOOK MAIN
+//!BIND $SRC
+$BIND//!SAVE $RESULT
+//!WIDTH $SRC.w
+//!HEIGHT $SRC.h
+//!COMPONENTS 1
+//!DESC dark mode: gaps
+vec4 hook() {
+    vec4 v = $SRC_tex($SRC_pos);
+    return vec4(max(min(v.r, v.b), $OTHER));
+}
+]]
+    local src = flood_axis(out, start, over, through, "0, 1", false, strides)
+    out[#out + 1] = fill(save, {SRC = src, RESULT = result .. "0", BIND = "", OTHER = "0.0"})
+    src = flood_axis(out, start, over, through, "1, 0", false, strides)
+    out[#out + 1] = fill(save, {
+        SRC = src, RESULT = result, BIND = "//!BIND " .. result .. "0\n",
+        OTHER = result .. "0_tex(" .. src .. "_pos).r",
+    })
+    return "\n" .. table.concat(out, "\n") .. "\n"
+end
+
 -- Hop from known paper to enclosed white at most ~22 px away.
--- r, g: page, b: is white at this position part of the page at all?
+-- r, g: page, b: is white at this position part of the page at all, a: is shade?
 local HOP = [[
 
 //!HOOK MAIN
@@ -154,7 +189,7 @@ local HOP = [[
 //!SAVE DM_PAGE
 //!WIDTH DM_SEED.w
 //!HEIGHT DM_SEED.h
-//!COMPONENTS 3
+//!COMPONENTS 4
 //!DESC dark mode: recover enclosed paper
 vec4 hook() {
     vec2 n = DM_BLUR_tex(DM_SEED_pos).rg;
@@ -172,8 +207,11 @@ vec4 hook() {
         hop *= core;
         seed = max(seed * core, sure);
     }
-    float gate = max(seed, max(DM_FLOOD_tex(DM_FLOOD_pos).r, hop));
-    return vec4(vec2(DM_SEED_tex(DM_SEED_pos).g * gate), gate, 1.0);
+    hop = smoothstep(0.5, 0.8, hop); // all or nothing, or drawings turn see-through
+    float flood = DM_FLOOD_tex(DM_FLOOD_pos).r;
+    float gate = max(seed, max(flood, hop));
+    vec2 w = DM_SEED_tex(DM_SEED_pos).gb;
+    return vec4(vec2(max(w.x * gate, smoothstep(0.4, 0.6, w.y * flood))), gate, flood);
 }
 ]]
 
@@ -232,6 +270,168 @@ vec4 hook() {
 }
 ]]
 
+-- Headlines: solid black shapes up to 72 px thick are ink as well, unless
+-- something that is not a letter is attached to them: skin or solid colour (a
+-- drawing), a grey panel, or white lettering (a button, glossy hair). A
+-- dark gap between two thicker things is no letter either. Those are looked for at low resolution and spread through the connected dark shape.
+local BOLD_IN = [[
+//!HOOK MAIN
+//!BIND DM_PAGE
+//!SAVE DM_P0
+//!WIDTH DM_PAGE.w 2 /
+//!HEIGHT DM_PAGE.h 2 /
+//!COMPONENTS 1
+//!DESC dark mode: quarter size page
+vec4 hook() {
+    // The maximum keeps narrow gaps between letters open.
+    vec2 o = 0.5 * DM_PAGE_pt;
+    float v = max(max(DM_PAGE_tex(DM_PAGE_pos + o).r, DM_PAGE_tex(DM_PAGE_pos - o).r),
+                  max(DM_PAGE_tex(DM_PAGE_pos + vec2(o.x, -o.y)).r, DM_PAGE_tex(DM_PAGE_pos + vec2(-o.x, o.y)).r));
+    return vec4(v);
+}
+
+//!HOOK MAIN
+//!BIND DM_P0
+//!SAVE DM_P3
+//!WIDTH DM_P0.w
+//!HEIGHT DM_P0.h
+//!COMPONENTS 1
+//!DESC dark mode: part shapes that barely touch
+vec4 hook() {
+    float v = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
+            v = max(v, DM_P0_texOff(vec2(x, y)).r);
+    return vec4(v);
+}
+
+//!HOOK MAIN
+//!BIND DM_PAPER
+//!BIND DM_PAGE
+//!BIND DM_CORE
+//!BIND DM_B
+//!BIND DM_TILE
+//!SAVE DM_N0
+//!WIDTH DM_PAPER.w 8 /
+//!HEIGHT DM_PAPER.h 8 /
+//!COMPONENTS 4
+//!DESC dark mode: not a letter
+vec4 hook() {
+    // r: thin white lettering (the holes in heavy letters are wide), g: skin, b: solid colour, a: light grey
+    vec4 s = vec4(0.0);
+    if (DM_TILE_tex(DM_PAPER_pos).r > 0.999)
+        return s;
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) {
+            vec2 p = DM_PAPER_pos + DM_PAPER_pt * (vec2(x, y) * 2.0 - 3.0);
+            vec4 w = DM_PAPER_tex(p);
+            vec2 g = DM_PAGE_tex(p).ba;
+            vec2 o = 1.5 * DM_CORE_pt;
+            float wide = max(max(DM_CORE_tex(p + o).g, DM_CORE_tex(p - o).g),
+                             max(DM_CORE_tex(p + vec2(o.x, -o.y)).g, DM_CORE_tex(p + vec2(-o.x, o.y)).g));
+            wide = smoothstep(0.3, 0.6, max(wide, DM_CORE_tex(p).g));
+            s += vec4(w.r * (1.0 - w.g) * (1.0 - g.x) * (1.0 - wide), w.g, (1.0 - smoothstep(0.3, 0.5, w.a)) * (1.0 - DM_B_tex(p).r),
+                      w.b * (1.0 - g.y) * (1.0 - w.r));
+        }
+    return s / 16.0;
+}
+
+//!HOOK MAIN
+//!BIND DM_N0
+//!BIND DM_BLUR
+//!SAVE DM_N1
+//!WIDTH DM_N0.w
+//!HEIGHT DM_N0.h
+//!COMPONENTS 2
+//!DESC dark mode: not a letter, area
+vec4 hook() {
+    vec4 s = vec4(0.0);
+    float r = DM_N0_size.y / 135.0;
+    for (int y = -2; y <= 2; y++)
+        for (int x = -2; x <= 2; x++)
+            s += DM_N0_texOff(vec2(x, y) * r);
+    s = smoothstep(vec4(0.09, 0.10, 0.25, 0.20), vec4(0.15, 0.20, 0.45, 0.35), s / 25.0);
+    // Clothes of a drawn person stand on their own, other colour (a selection,
+    // a banner) may just touch a headline and has to be on two sides of it.
+    float clothes = s.b * (1.0 - DM_BLUR_tex(DM_N0_pos).g);
+    return vec4(max(max(s.r, s.g), max(s.a, clothes)), s.b, 0.0, 1.0);
+}
+
+]]
+
+local THICK = [[
+
+//!HOOK MAIN
+//!BIND $CLOSED
+//!BIND DM_N1
+//!SAVE DM_THICK
+//!WIDTH $CLOSED.w
+//!HEIGHT $CLOSED.h
+//!COMPONENTS 2
+//!DESC dark mode: too thick
+vec4 hook() {
+    // r: thick or solid colour, g: thick
+    float thick = 1.0 - $CLOSED_tex($CLOSED_pos).r;
+    return vec4(max(thick, DM_N1_tex(DM_N1_pos).g), thick, 0.0, 1.0);
+}
+
+//!HOOK MAIN
+//!BIND DM_THICK
+//!SAVE DM_NEAR
+//!WIDTH DM_THICK.w 2 /
+//!HEIGHT DM_THICK.h 2 /
+//!COMPONENTS 1
+//!DESC dark mode: where shadows may be
+vec4 hook() {
+    float v = 0.0;
+    vec2 r = vec2(DM_THICK_size.y / 270.0 * 5.0) * DM_THICK_pt;
+    for (int y = -4; y <= 4; y++)
+        for (int x = -4; x <= 4; x++)
+            v = max(v, DM_THICK_tex(DM_THICK_pos + vec2(x, y) * r).g
+                       * (1.0 - smoothstep(2.0, 4.5, length(vec2(x, y)))));
+    return vec4(v);
+}
+
+]]
+
+local BOLD = [[
+
+//!HOOK MAIN
+//!BIND $CLOSED
+//!BIND DM_VETO
+//!BIND DM_GAP
+//!BIND DM_PAPER
+//!SAVE DM_BOLD
+//!WIDTH DM_P0.w
+//!HEIGHT DM_P0.h
+//!COMPONENTS 2
+//!DESC dark mode: headlines
+vec4 hook() {
+    // Stay clear of the rim of the page.
+    float bold = 1.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
+            bold = min(bold, $CLOSED_texOff(vec2(x, y)).r);
+    bold *= (1.0 - max(DM_VETO_tex(DM_VETO_pos).r, DM_GAP_tex(DM_GAP_pos).r));
+    if (bold <= 0.0)
+        return vec4(0.0);
+    // r: black and its soft rim, g: also the holes in the letters.
+    float black = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
+            black = max(black, DM_PAPER_tex($CLOSED_pos + vec2(x, y) * $CLOSED_pt).a);
+    bold = smoothstep(0.3, 0.7, bold);
+    return vec4(bold * smoothstep(0.6, 0.9, black), bold, 0.0, 1.0);
+}
+]]
+
+local function bold_passes()
+    local close, closed = morph({"DM_P0", "DM_P1", "DM_P2"}, {"max", "min"}, {1, 3, 5}, 9, 270)
+    return BOLD_IN .. close .. fill(THICK, {CLOSED = closed})
+        .. flood_passes("DM_N1", "DM_P3", "1.0 - m.r", "DM_VETO", {1, 2, 4, 8, 16, 32, 64})
+        .. gap_passes("DM_THICK", "DM_P3", "1.0 - m.r", "DM_GAP", {1, 2, 4, 8, 16, 32, 64}) .. fill(BOLD, {CLOSED = closed})
+end
+
 local function generated_passes()
     -- Blocks: at least 128 px in both directions at 1080p.
     local blocks, block_tex = morph({"DM_Q0", "DM_Q1", "DM_Q2"}, {"max", "min"}, {1, 3, 9, 3}, 16, 270)
@@ -247,8 +447,10 @@ local function generated_passes()
     assert(mask == "DM_B")
     local close = grow .. "\n" .. TILE .. "\n" .. shrink
     return {
-        FLOOD = flood_passes(), BLOCKS = QUARTER .. blocks,
-        PAGE = hop_passes(block_tex), CLOSE = close,
+        -- Shadows are page too.
+        FLOOD = flood_passes("DM_CORE", "DM_SEED", "max(m.g, m.b)", "DM_FLOOD", {1, 2, 4, 8, 16}),
+        BLOCKS = QUARTER .. blocks,
+        PAGE = hop_passes(block_tex), CLOSE = close, BOLD = bold_passes(),
     }
 end
 
