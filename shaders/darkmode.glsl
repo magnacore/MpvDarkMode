@@ -282,8 +282,86 @@ vec4 hook() {
 }
 
 //!HOOK MAIN
+//!BIND DM_MEAN
+//!BIND DM_DRIFT
+//!SAVE DM_PATCH
+//!WIDTH 240
+//!HEIGHT 135
+//!COMPONENTS 3
+//!DESC dark mode: even patches
+vec4 hook() {
+    // Page has even patches somewhere. White titles on a dark background and
+    // white parts of photos do not. r: four by two cells, g: two by four,
+    // b: three by three.
+    vec3 v = vec3(1.0), even = vec3(0.0);
+    for (int y = -1; y <= 2; y++)
+        for (int x = -1; x <= 2; x++) {
+            vec2 c = vec2(DM_MEAN_texOff(vec2(x, y)).a, DM_DRIFT_texOff(vec2(x, y)).g);
+            vec3 on = vec3(y == 0 || y == 1, x == 0 || x == 1, max(x, y) <= 1);
+            v = min(v, mix(vec3(1.0), vec3(c.x), on));
+            even += c.y * on;
+        }
+    return vec4(step(0.75, v) * step(3.5, even), 1.0);
+}
+
+//!HOOK MAIN
+//!BIND DM_PATCH
+//!SAVE DM_SPREAD
+//!WIDTH 240
+//!HEIGHT 135
+//!COMPONENTS 2
+//!DESC dark mode: even patches, wider
+vec4 hook() {
+    // r: the oblong patches and one more cell around, g: the square ones.
+    vec2 v = vec2(0.0);
+    for (int y = -3; y <= 3; y++)
+        for (int x = -3; x <= 3; x++) {
+            vec3 c = DM_PATCH_texOff(vec2(x, y)).rgb;
+            if (x <= 2 && y >= -2 && y <= 1)
+                v.r = max(v.r, c.r);
+            if (y <= 2 && x >= -2 && x <= 1)
+                v.r = max(v.r, c.g);
+            v.g = max(v.g, c.b);
+        }
+    return vec4(v, 0.0, 1.0);
+}
+
+//!HOOK MAIN
+//!BIND DM_PATCH
+//!BIND DM_SPREAD
+//!SAVE DM_START
+//!WIDTH 240
+//!HEIGHT 135
+//!COMPONENTS 1
+//!DESC dark mode: where the page may start
+vec4 hook() {
+    // Either in a narrow patch with a square one within some 130 pixels, or
+    // between square ones to the left and right, or above and below, at most
+    // some 200 pixels away. A white object in a drawing on the page has that,
+    // a white area in a large picture does not.
+    float v = DM_SPREAD_tex(DM_SPREAD_pos).r, both = 0.0;
+    if (v > 0.0) {
+        float large = 0.0;
+        for (int y = -2; y <= 2; y++)
+            for (int x = -2; x <= 2; x++)
+                large = max(large, DM_SPREAD_texOff(vec2(x, y) * 7.0).g);
+        v *= large;
+    }
+    if (v < 0.5) {
+        vec4 ends = vec4(0.0);
+        for (float k = 2.0; k <= 26.0; k += 2.0)
+            ends = max(ends, vec4(DM_PATCH_texOff(vec2(-k, 0.0)).b, DM_PATCH_texOff(vec2(0.0, -k)).b,
+                                  DM_PATCH_texOff(vec2(k, 0.0)).b, DM_PATCH_texOff(vec2(0.0, k)).b));
+        vec2 e = min(ends.xy, ends.zw);
+        both = max(e.x, e.y);
+    }
+    return vec4(max(v, both));
+}
+
+//!HOOK MAIN
 //!BIND DM_PAPER
 //!BIND DM_BLUR
+//!BIND DM_START
 //!SAVE DM_SEED
 //!WIDTH DM_PAPER.w 2 /
 //!HEIGHT DM_PAPER.h 2 /
@@ -296,7 +374,7 @@ vec4 hook() {
     vec3 p = DM_PAPER_tex(DM_PAPER_pos).rgb;
     vec4 n = DM_BLUR_tex(DM_PAPER_pos);
     p.r *= 1.0 - p.g * n.a; // pale skin is not paper
-    return vec4(p.r * smoothstep(0.42, 0.55, n.r), p.rb, 1.0);
+    return vec4(p.r * smoothstep(0.42, 0.55, n.r) * step(0.5, DM_START_tex(DM_PAPER_pos).r), p.rb, 1.0);
 }
 
 //!HOOK MAIN

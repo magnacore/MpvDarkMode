@@ -74,8 +74,9 @@ page are passed through unchanged.
 - Shaded grey objects in drawings can come out patchy.
 - White areas fully enclosed in a drawing may stay white.
 - At 360p, bold titles and an occasional word can show rough edges.
-- It costs about 8 ms of GPU time per 1080p frame on an integrated Radeon
-  (Barcelo). With 60 fps video that can drop a few extra frames per second.
+- It costs about 15 ms per 1080p frame on an integrated Radeon (Barcelo).
+  That is fine for 30 fps video, but 60 fps video drops some 5 to 10 frames
+  per second there.
 
 ## Branches
 
