@@ -1,4 +1,7 @@
 -- DarkMode: turn white slides dark without inverting colours or video.
+--
+-- Copyright (C) 2026 Manuj Chandra
+-- SPDX-License-Identifier: GPL-2.0-or-later
 
 local mp = require "mp"
 local msg = require "mp.msg"
