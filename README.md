@@ -6,6 +6,11 @@ drawings and the presenter's video keep their own colours.
 
 Press **D** (Shift+d) to toggle it. It is off when mpv starts.
 
+| Before | After |
+| --- | --- |
+| ![Slide with a white background](screenshots/slides-before.jpg) | ![The same slide in dark mode](screenshots/slides-after.jpg) |
+| ![Whiteboard drawing on white](screenshots/whiteboard-before.jpg) | ![The same drawing in dark mode](screenshots/whiteboard-after.jpg) |
+
 ## Install
 
 ```sh
